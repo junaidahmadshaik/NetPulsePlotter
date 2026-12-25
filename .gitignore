@@ -1,0 +1,39 @@
+# Build folders
+build-*/
+debug/
+release/
+
+# qmake / make output
+Makefile*
+.qmake.stash
+.qmake.cache
+
+# Qt generated files
+moc_*.cpp
+moc_*.h
+ui_*.h
+qrc_*.cpp
+
+# Compiled files
+*.o
+*.obj
+*.a
+*.lib
+*.dll
+*.exe
+object_script.*
+
+# Qt Creator user settings
+*.pro.user
+*.pro.user.*
+
+# Logs and captured data
+debug_notes.txt
+*.log
+*.csv
+*.pcapng
+
+# Python and OS clutter
+__pycache__/
+Thumbs.db
+Desktop.ini
