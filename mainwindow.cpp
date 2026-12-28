@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QHostAddress>
 #include <QDebug>
+#include <QStatusBar>
 
 QFile MainWindow::logFile;
 QTextStream MainWindow::logStream;
@@ -37,6 +38,8 @@ MainWindow::~MainWindow()
 {
     if (client)
         client->disconnect(this);   // no slot calls while closing
+    csv.finish();
+    writeToNotes(csv.status());
     writeToNotes("*****  Application Closed  *****");
     closeLogFile();
     delete ui;
@@ -135,6 +138,7 @@ void MainWindow::onNewConnection()
         ui->customPlot->axisRect()->setRangeDrag(Qt::Horizontal | Qt::Vertical);
         ui->customPlot->axisRect()->setRangeZoom(Qt::Horizontal | Qt::Vertical);
         resetRxCounters();
+        csv.start();
         printTimer.invalidate();
         printedPackets = 0;
         goodPackets = badPackets = skippedBytes = reportedErrors = 0;
@@ -237,6 +241,7 @@ void MainWindow::parseBuffer()
         if (rxBuffer.mid(start + 3 + DATA_SIZE, 3) == footer) {
             latestData = rxBuffer.mid(start + 3, DATA_SIZE);
             newData = true;
+            csv.writePacket(latestData);
             if (record.size() < MAX_PACKETS) {
                 record.append(latestData);
                 if (record.size() == MAX_PACKETS)
@@ -244,11 +249,11 @@ void MainWindow::parseBuffer()
             }
             if (++goodPackets == 1)
                 log("Receiving data");
-            pos = start + PACKET_SIZE;
             if (goodPackets > 1 && goodPackets <= 101)
                 qDebug() << "Packet" << goodPackets << "gap:"
                          << packetTimer.nsecsElapsed() / 1000000.0 << "ms";
             packetTimer.start();
+            pos = start + PACKET_SIZE;
         } else {
             ++badPackets;
             pos = start + 1;                // search for the next header
@@ -259,6 +264,7 @@ void MainWindow::parseBuffer()
 
 void MainWindow::updatePlot()
 {
+    statusBar()->showMessage(csv.status());
     printRxStatus();
 
     // Report errors at most once per second
@@ -337,6 +343,8 @@ void MainWindow::onDisconnected()
             .arg(goodPackets).arg(badPackets));
 
     showRecord();
+    csv.finish();
+    log(csv.status());
 
     client->deleteLater();
     client = nullptr;
@@ -352,7 +360,7 @@ void MainWindow::showRecord()
     showingRecord = true;
 
     const double totalMs = record.size();       // 1 packet = 1 ms
-    ui->customPlot->xAxis->setLabel("Time (ms)");
+    ui->customPlot->xAxis->setLabel("Snapshot number (each 1 ms wide)");
     ui->customPlot->yAxis->setRange(-0.1, 3.4);
     ui->customPlot->axisRect()->setRangeDrag(Qt::Horizontal);
     ui->customPlot->axisRect()->setRangeZoom(Qt::Horizontal);

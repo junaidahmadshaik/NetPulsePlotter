@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QVector>
 #include "qcustomplot.h"
+#include "csvwriter.h"
 #include <QFile>
 #include <QTextStream>
 
@@ -61,6 +62,8 @@ private:
     bool startSent = false;
     QVector<QByteArray> record;     // data of every valid packet, 1 ms each
     bool showingRecord = false;
+    CsvWriter csv;
+    QElapsedTimer packetTimer;      // time between packets
     quint64 totalBytes = 0;
     quint64 intervalBytes = 0;
     quint64 intervalReads = 0;
@@ -84,7 +87,6 @@ private:
 
     QVector<double> timeUs;
     QVector<double> volts;
-    QElapsedTimer packetTimer;
 };
 
 #endif // MAINWINDOW_H
