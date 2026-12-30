@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QHostAddress>
 #include <QDebug>
+#include <QtEndian>
 #include <QStatusBar>
 
 QFile MainWindow::logFile;
@@ -82,7 +83,7 @@ void MainWindow::setupPlot()
     ui->customPlot->addGraph();
     ui->customPlot->xAxis->setLabel("Time (us)");
     ui->customPlot->yAxis->setLabel("Amplitude (V)");
-    ui->customPlot->xAxis->setRange(0, SAMPLES);
+    ui->customPlot->xAxis->setRange(0, SAMPLES * SAMPLE_US);
     ui->customPlot->yAxis->setRange(-0.1, 3.4);
     ui->customPlot->setInteractions(QCP::iRangeDrag | QCP::iRangeZoom);
 
@@ -97,7 +98,7 @@ void MainWindow::setupPlot()
     });
 
     for (int i = 0; i < SAMPLES; ++i)
-        timeUs[i] = i;              // 1 sample = 1 us
+        timeUs[i] = i * SAMPLE_US;
 }
 
 void MainWindow::log(const QString &text)
@@ -133,12 +134,13 @@ void MainWindow::onNewConnection()
         record.clear();
         showingRecord = false;
         ui->customPlot->xAxis->setLabel("Time (us)");
-        ui->customPlot->xAxis->setRange(0, SAMPLES);
+        ui->customPlot->xAxis->setRange(0, SAMPLES * SAMPLE_US);
         ui->customPlot->yAxis->setRange(-0.1, 3.4);
         ui->customPlot->axisRect()->setRangeDrag(Qt::Horizontal | Qt::Vertical);
         ui->customPlot->axisRect()->setRangeZoom(Qt::Horizontal | Qt::Vertical);
         resetRxCounters();
         csv.start();
+        haveCounter = counterWarned = false;
         printTimer.invalidate();
         printedPackets = 0;
         goodPackets = badPackets = skippedBytes = reportedErrors = 0;
@@ -238,10 +240,13 @@ void MainWindow::parseBuffer()
         if (rxBuffer.size() - start < PACKET_SIZE)
             break;                          // wait for the rest
 
-        if (rxBuffer.mid(start + 3 + DATA_SIZE, 3) == footer) {
-            latestData = rxBuffer.mid(start + 3, DATA_SIZE);
+        if (rxBuffer.mid(start + 7 + DATA_SIZE, 3) == footer) {
+            // 4-byte counter after the header, LSB first
+            const quint32 counter = qFromLittleEndian<quint32>(
+                reinterpret_cast<const uchar *>(rxBuffer.constData() + start + 3));
+            latestData = rxBuffer.mid(start + 7, DATA_SIZE);
             newData = true;
-            csv.writePacket(latestData);
+            csv.writePacket(latestData, nextStartUs(counter));
             if (record.size() < MAX_PACKETS) {
                 record.append(latestData);
                 if (record.size() == MAX_PACKETS)
@@ -329,7 +334,7 @@ void MainWindow::printSamples(const uchar *data)
 
     // All 1000 voltages, 10 per line; the number on the left is the time in us
     for (int i = 0; i < SAMPLES; i += 10) {
-        QString line = QString("%1 us:").arg(i, 4);
+        QString line = QString("%1 us:").arg(i * SAMPLE_US, 4);
         for (int j = i; j < i + 10; ++j)
             line += QString(" %1").arg(volts[j], 0, 'f', 4);
         qDebug().noquote() << line;
@@ -359,14 +364,14 @@ void MainWindow::showRecord()
         return;
     showingRecord = true;
 
-    const double totalMs = record.size();       // 1 packet = 1 ms
-    ui->customPlot->xAxis->setLabel("Snapshot number (each 1 ms wide)");
+    const double totalMs = record.size() * PACKET_MS;       // in ms
+    ui->customPlot->xAxis->setLabel("Time (ms)");
     ui->customPlot->yAxis->setRange(-0.1, 3.4);
     ui->customPlot->axisRect()->setRangeDrag(Qt::Horizontal);
     ui->customPlot->axisRect()->setRangeZoom(Qt::Horizontal);
     ui->customPlot->xAxis->setRange(0, totalMs);
     drawRecord(ui->customPlot->xAxis->range());
-    log(QString("Showing complete recording: %1 ms").arg(record.size()));
+    log(QString("Showing complete recording: %1 packets").arg(record.size()));
 }
 
 // Draws the visible part. With too many samples for the screen, each group is
@@ -377,8 +382,8 @@ void MainWindow::drawRecord(const QCPRange &range)
         return;
 
     const qint64 total = qint64(record.size()) * SAMPLES;
-    const qint64 first = qBound<qint64>(0, qint64(range.lower * SAMPLES), total);
-    const qint64 last = qBound<qint64>(0, qint64(range.upper * SAMPLES) + 2, total);
+    const qint64 first = qBound<qint64>(0, qint64(range.lower / PACKET_MS * SAMPLES), total);
+    const qint64 last = qBound<qint64>(0, qint64(range.upper / PACKET_MS * SAMPLES) + 2, total);
     const qint64 group = qMax<qint64>(1, (last - first) / 2000);
 
     QVector<double> x, y;
@@ -391,13 +396,39 @@ void MainWindow::drawRecord(const QCPRange &range)
             lo = qMin(lo, value);
             hi = qMax(hi, value);
         }
-        x.append(double(g) / SAMPLES);
+        x.append(double(g) * PACKET_MS / SAMPLES);
         y.append(lo * 3.3 / 4096.0);
         if (group > 1) {
-            x.append(double(g + group / 2) / SAMPLES);
+            x.append(double(g + group / 2) * PACKET_MS / SAMPLES);
             y.append(hi * 3.3 / 4096.0);
         }
     }
     ui->customPlot->graph(0)->setData(x, y, true);
     ui->customPlot->replot(QCustomPlot::rpQueuedReplot);
+}
+
+// Time of this packet's first sample. The counter belongs to the LAST sample.
+qint64 MainWindow::nextStartUs(quint32 counter)
+{
+    quint32 step = SAMPLES;
+    if (!haveCounter) {
+        haveCounter = true;
+        lastTick = SAMPLES - 1;             // first sample of the session = 0 us
+    } else {
+        step = counter - lastCounter;       // still correct when the counter wraps
+        if (step == 0 || step > 0x7FFFFFFF) {
+            if (!counterWarned)
+                log("Warning: hardware counter repeated or went backwards");
+            counterWarned = true;
+            step = SAMPLES;                 // carry on after the previous packet
+        }
+        lastTick += step;
+    }
+    lastCounter = counter;
+
+    const qint64 startUs = qint64(lastTick - (SAMPLES - 1)) * SAMPLE_US;
+    if (goodPackets < 5)                    // check the first few packets
+        writeToNotes(QString("Counter %1 | step %2 | packet starts at %3 us")
+                         .arg(counter).arg(step).arg(startUs));
+    return startUs;
 }

@@ -10,4 +10,11 @@ Version 1.0---------------------------------------------------------------------
 
 Version 1.1---------------------------------------------------------------------------------------------------------------------------------------
  
- - Implemented CSV file creation
+- Add CsvWriter class; save one CSV per connection to the Desktop
+- Show CSV progress and completion in the status bar
+
+Version 1.2---------------------------------------------------------------------------------------------------------------------------------------
+ 
+- Parse 4-byte hardware counter and use it for CSV timestamps
+- Change sample interval to 2 us (2 ms per packet)
+- Show complete recording with a time axis in ms

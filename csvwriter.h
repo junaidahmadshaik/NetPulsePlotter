@@ -12,22 +12,19 @@ public:
     ~CsvWriter() { finish(); }
 
     void start();                               // new connection
-    void writePacket(const QByteArray &data);   // one valid packet (2000 bytes)
+    void writePacket(const QByteArray &data, qint64 startUs);  // 2000 data bytes
     void finish();                              // disconnect or app exit
     QString status() const { return m_status; } // text for the status bar
 
 private:
-    bool openNextFile();
+    bool openFile();
     void fail(const QString &reason);
-
-    static const int PACKETS_PER_FILE = 1000;   // 1 million rows, fits in Excel
 
     QFile m_file;
     QString m_folder;
     QString m_baseName;
-    QString m_status = "CSV: Recording Not Yet Started";
+    QString m_status = "CSV: idle";
     qint64 m_packets = 0;
-    int m_part = 0;
     bool m_active = false;
 };
 

@@ -52,7 +52,9 @@ private:
     static const int PRINT_INTERVAL_MS = 2000;      // one dump every 2 seconds
     static const int SAMPLES = 1000;
     static const int DATA_SIZE = SAMPLES * 2;
-    static const int PACKET_SIZE = DATA_SIZE + 6;   // 2006 bytes
+    static const int PACKET_SIZE = DATA_SIZE + 10;  // 2010 bytes
+    static const int SAMPLE_US = 2;                 // time between samples
+    static const int PACKET_MS = SAMPLES * SAMPLE_US / 1000;    // 2 ms
 
     static QFile logFile;
     static QTextStream logStream;
@@ -63,6 +65,11 @@ private:
     QVector<QByteArray> record;     // data of every valid packet, 1 ms each
     bool showingRecord = false;
     CsvWriter csv;
+    quint32 lastCounter = 0;        // hardware counter of the previous packet
+    quint64 lastTick = 0;           // its last sample, counted from the first one
+    bool haveCounter = false;
+    bool counterWarned = false;
+    qint64 nextStartUs(quint32 counter);
     QElapsedTimer packetTimer;      // time between packets
     quint64 totalBytes = 0;
     quint64 intervalBytes = 0;
